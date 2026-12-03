@@ -20,6 +20,9 @@ def main(argv: list[str] | None = None) -> int:
     p_commit.add_argument("paths", nargs="*", help="files or folders (default: current folder)")
     p_log = sub.add_parser("log", help="open the history window")
     p_log.add_argument("paths", nargs="*", help="files or folders (default: current folder)")
+    for name in ("fetch", "pull", "push"):
+        p = sub.add_parser(name, help=f"{name} with options and progress")
+        p.add_argument("paths", nargs="*", help="any path inside the repository")
     args = parser.parse_args(argv)
 
     app = QApplication(sys.argv[:1])
@@ -44,6 +47,10 @@ def main(argv: list[str] | None = None) -> int:
         win = LogWindow(repo, pathspecs)
         win.show()
         return app.exec()
+    if args.command in ("fetch", "pull", "push"):
+        from .remote_dialogs import run_remote_op
+        run_remote_op(args.command, repo)
+        return 0
     return 2
 
 

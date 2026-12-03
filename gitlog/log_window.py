@@ -319,6 +319,7 @@ class LogWindow(QMainWindow):
 
     # ---- UI ----------------------------------------------------------------
     def _build_ui(self) -> None:
+        self._remote_buttons: list[QPushButton] = []
         tb = QToolBar()
         tb.setMovable(False)
         self.addToolBar(tb)
@@ -353,12 +354,19 @@ class LogWindow(QMainWindow):
         self.limit_combo.setToolTip("How many recent commits to load. Search only looks at loaded commits.")
         self.limit_combo.currentIndexChanged.connect(lambda _: self.reload())
         tb.addWidget(self.limit_combo)
+        for kind in ("fetch", "pull", "push"):
+            btn = QPushButton(kind.title() + "…")
+            btn.clicked.connect(lambda _=False, k=kind: self.remote_op(k))
+            self._remote_buttons.append(btn)
         refresh = QPushButton("Refresh")
         refresh.setToolTip("F5")
         refresh.clicked.connect(self.reload)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         tb.addWidget(spacer)
+        for btn in self._remote_buttons:
+            tb.addWidget(btn)
+        tb.addSeparator()
         tb.addWidget(refresh)
 
         # commit table
@@ -425,6 +433,8 @@ class LogWindow(QMainWindow):
         self.status.setTextFormat(Qt.TextFormat.RichText)
         self.status.linkActivated.connect(self._status_link)
         self.statusBar().addWidget(self.status, 1)
+        self.tracking = QLabel()
+        self.statusBar().addPermanentWidget(self.tracking)
 
         QShortcut(QKeySequence.StandardKey.Find, self, lambda: (self.search.setFocus(), self.search.selectAll()))
         QShortcut(QKeySequence(Qt.Key.Key_F5), self, self.reload)
@@ -454,6 +464,30 @@ class LogWindow(QMainWindow):
         if self.mode_combo.currentText() == "Files" and self.search.text().strip():
             self._load_files()
         self._update_status()
+        self.jobs.start("tracking", self._tracking_info, self._show_tracking)
+
+    def _tracking_info(self) -> str:
+        branch = self.repo.git("branch", "--show-current").strip()
+        if not branch:
+            return "detached HEAD"
+        up = self.repo.upstream(branch)
+        if not up:
+            return f"{branch} (no upstream)"
+        ab = self.repo.ahead_behind(branch, f"refs/remotes/{up[0]}/{up[1]}")
+        if ab is None:
+            return f"{branch} → {up[0]}/{up[1]} (gone)"
+        ahead, behind = ab
+        state = "up to date" if not ahead and not behind else f"↑{ahead} ↓{behind}"
+        return f"{branch} → {up[0]}/{up[1]}  {state}"
+
+    def _show_tracking(self, result) -> None:
+        self.tracking.setText("" if isinstance(result, Exception) else result)
+        self.tracking.setToolTip("Commits to push (↑) and to pull (↓), as of the last fetch")
+
+    def remote_op(self, kind: str) -> None:
+        from .remote_dialogs import run_remote_op
+        if run_remote_op(kind, self.repo, self):
+            self.reload()
 
     def _start_worker(self, w: LogWorker, on_batch, on_done) -> None:
         w.batch.connect(on_batch)

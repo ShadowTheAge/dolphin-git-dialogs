@@ -395,7 +395,13 @@ class CommitDialog(QDialog):
         self._remember_message(msg)
         self.settings.remove(f"drafts/{self._repo_key}")
         self._committed = True
-        QMessageBox.information(self, "Commit", output or "Committed.")
+        box = QMessageBox(QMessageBox.Icon.Information, "Commit", output or "Committed.", parent=self)
+        push_btn = box.addButton("Push…", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is push_btn:
+            from .remote_dialogs import run_remote_op
+            run_remote_op("push", self.repo, self)
         self.accept()
 
     # ---- persistence -------------------------------------------------------

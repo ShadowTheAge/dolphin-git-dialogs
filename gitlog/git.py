@@ -339,6 +339,42 @@ class Repo:
         log.append((p.stdout + p.stderr).decode(errors="replace"))
         return "\n".join(s.strip() for s in log if s.strip())
 
+    # ---- remotes -----------------------------------------------------------
+    def remotes(self) -> list[str]:
+        return self.git("remote").split()
+
+    def local_branches(self) -> list[str]:
+        return self.git("for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n")[:-1]
+
+    def remote_branches(self, remote: str) -> list[str]:
+        """Branch names (without the remote prefix) known for `remote`."""
+        refs = self.git("for-each-ref", "--format=%(refname)", f"refs/remotes/{remote}/").split("\n")
+        prefix = f"refs/remotes/{remote}/"
+        return [r[len(prefix):] for r in refs if r.startswith(prefix) and r != prefix + "HEAD"]
+
+    def upstream(self, branch: str) -> tuple[str, str] | None:
+        """(remote, remote branch) the local branch tracks, or None."""
+        remote = run(["config", f"branch.{branch}.remote"], self.root, check=False).stdout.decode().strip()
+        merge = run(["config", f"branch.{branch}.merge"], self.root, check=False).stdout.decode().strip()
+        if not remote or not merge or remote == ".":
+            return None
+        return remote, merge.removeprefix("refs/heads/")
+
+    def ahead_behind(self, local: str, other: str) -> tuple[int, int] | None:
+        p = run(["rev-list", "--left-right", "--count", f"{local}...{other}"], self.root, check=False)
+        if p.returncode:
+            return None
+        a, b = p.stdout.decode().split()
+        return int(a), int(b)
+
+    def pull_default_mode(self) -> str:
+        cfg = lambda k: run(["config", "--get", k], self.root, check=False).stdout.decode().strip().lower()
+        if cfg("pull.rebase") in ("true", "merges", "interactive", "i", "m"):
+            return "rebase"
+        if cfg("pull.ff") == "only":
+            return "ff-only"
+        return "merge"
+
     def reset(self, sha: str, mode: str) -> str:
         if mode not in ("soft", "mixed", "hard"):
             raise GitError(f"unknown reset mode {mode}")

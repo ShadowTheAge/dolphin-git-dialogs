@@ -37,6 +37,25 @@ TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
 - **Show** picks how many recent commits are loaded (default last 5,000). Search covers only what
   is loaded; when the limit is hit the status bar offers **load all history**.
 
+## Fetch, pull, push
+
+Dolphin → Git → Pull… / Push… / Fetch…, the toolbar buttons in the log window, or **Push…** in the
+box shown after a commit. Each opens an options dialog, then a progress window with git's live output.
+Cancel kills git.
+
+- **Fetch**: one remote or all of them; prune deleted remote branches; fetch all tags.
+- **Pull**: into the current branch from its upstream (or any remote branch); merge, rebase or
+  fast-forward only (the default follows `pull.rebase` / `pull.ff`); local changes are stashed and
+  re-applied (autostash). Shows how far you are ahead/behind as of the last fetch.
+- **Push**: any local branch (or a detached HEAD) to any remote branch; sets the upstream by default
+  when the branch has none; force-push uses `--force-with-lease`, so it refuses if the remote
+  changed since your last fetch.
+- When git stops on conflicts, rejects a push, or re-applying your local changes conflicts, the
+  progress window says so in plain words.
+- The log window's status bar shows the current branch and how far it is ahead/behind its upstream.
+
+Passwords and SSH passphrases are asked in a KDE prompt (`ksshaskpass`, which can remember them in KWallet), never in a terminal.
+
 ## Big repositories
 
 All git work runs in background threads, and closing a window kills its git processes.
@@ -71,7 +90,22 @@ python3 -m unittest discover -s tests -t .
 ```
 
 Layout: `gitlog/git.py` (git CLI wrapper, no Qt), `gitlog/history.py` (log loading + graph layout, no Qt),
-`gitlog/commit_dialog.py`, `gitlog/log_window.py`, `gitlog/diff_view.py`.
+`gitlog/remote_ops.py` (fetch/pull/push arguments, no Qt),
+`gitlog/commit_dialog.py`, `gitlog/log_window.py`, `gitlog/checkout_dialog.py`, `gitlog/remote_dialogs.py`,
+`gitlog/diff_view.py`.
+
+### Test repositories
+
+```bash
+python3 scripts/make_test_repos.py            # (re)creates testrepos/ (git-ignored)
+python3 scripts/make_test_repos.py --big 200000   # also a big linear repo
+```
+
+All remotes are local bare repos, so nothing touches the network, and hashes are identical
+on every run. `testrepos/work` has a diverged `main` (1 to push, 2 to pull), a branch to push,
+a branch without upstream, a second remote with an extra branch and uncommitted changes;
+`testrepos/conflict` conflicts on pull; also `noremote/` and `empty/`. See the script's
+docstring for details. `tests/test_remote.py` builds the same repos in a temp folder.
 
 When testing the UI headlessly, set `XDG_CONFIG_HOME` to a scratch folder so your real
 settings (`~/.config/gitlog/gitlog.conf`) are left alone.
