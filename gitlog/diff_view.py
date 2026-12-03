@@ -41,6 +41,18 @@ class DiffHighlighter(QSyntaxHighlighter):
         self.setFormat(0, max(len(text), 1), fmt)
 
 
+class DiffView(QPlainTextEdit):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setReadOnly(True)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self._hl = DiffHighlighter(self.document())
+
+    def set_diff(self, diff: str) -> None:
+        self.setPlainText(diff or "(no textual changes)")
+
+
 class DiffDialog(QDialog):
     def __init__(self, title: str, diff: str, parent=None):
         super().__init__(parent)
@@ -48,12 +60,8 @@ class DiffDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(1000, 700)
 
-        view = QPlainTextEdit(self)
-        view.setReadOnly(True)
-        view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        view.setPlainText(diff or "(no textual changes)")
-        self._hl = DiffHighlighter(view.document())
+        view = DiffView(self)
+        view.set_diff(diff)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         buttons.rejected.connect(self.close)

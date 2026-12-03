@@ -1,13 +1,18 @@
 [Desktop Entry]
 Type=Service
 MimeType=all/all;
-Actions=commit
+Actions=commit;log;
+# TopLevel puts the Git submenu after the other service-menu entries (the lowest a
+# service menu can go; plugin actions, Copy To/Move To and Properties still follow).
 X-KDE-Priority=TopLevel
 X-KDE-Submenu=Git
-X-KDE-Submenu[ru]=Git
 
 [Desktop Action commit]
 Name=Commit…
-Name[ru]=Коммит…
 Icon=vcs-commit
 Exec=@LAUNCHER@ commit %F
+
+[Desktop Action log]
+Name=Show log
+Icon=deep-history
+Exec=@LAUNCHER@ log %F

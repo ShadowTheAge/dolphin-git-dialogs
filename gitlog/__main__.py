@@ -18,6 +18,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p_commit = sub.add_parser("commit", help="open the commit dialog")
     p_commit.add_argument("paths", nargs="*", help="files or folders (default: current folder)")
+    p_log = sub.add_parser("log", help="open the history window")
+    p_log.add_argument("paths", nargs="*", help="files or folders (default: current folder)")
     args = parser.parse_args(argv)
 
     app = QApplication(sys.argv[:1])
@@ -36,6 +38,11 @@ def main(argv: list[str] | None = None) -> int:
         from .commit_dialog import CommitDialog
         dlg = CommitDialog(repo, pathspecs)
         dlg.show()
+        return app.exec()
+    if args.command == "log":
+        from .log_window import LogWindow
+        win = LogWindow(repo, pathspecs)
+        win.show()
         return app.exec()
     return 2
 

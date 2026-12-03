@@ -16,6 +16,21 @@ TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
 - Only the checked files are committed. Anything you already staged for other files stays staged.
   (During a merge, git requires the whole index to be committed.)
 
+## Log window
+
+- Right-click → **Git → Show log**. Opens on the history of what you clicked.
+- **Whole project**: whole repo history instead of just the selected file(s)/folder(s).
+- **All branches**: every local/remote branch and tag instead of only the current HEAD's ancestors.
+- Commit graph with branch / tag / remote badges. The graph is hidden while a search filter is
+  active (filtered commits don't form a connected graph).
+- Select a commit to see its details, changed files with line deltas, and the diff
+  ("All files", or click one file). Merges are diffed against their first parent.
+  Click a parent SHA to jump to it. Right-click a commit to copy its SHA/message.
+- **Search** (Ctrl+F) filters as you type: all fields (message, author, SHA prefix, refs),
+  or one of Message / Author / SHA / Refs / Files.
+- **Show** picks how many recent commits are loaded (default last 5,000). Search covers only what
+  is loaded; when the limit is hit the status bar offers **load all history**.
+
 ## Install
 
 Requires `git` and PyQt6 (`sudo apt install python3-pyqt6`).
@@ -26,7 +41,7 @@ bash install.sh --uninstall
 ```
 
 The launcher points at this checkout, so code changes apply right away.
-Command line: `gitlog commit [PATH ...]`.
+Command line: `gitlog commit [PATH ...]`, `gitlog log [PATH ...]`.
 
 ## Development
 
@@ -34,4 +49,8 @@ Command line: `gitlog commit [PATH ...]`.
 python3 -m unittest discover -s tests -t .
 ```
 
-Layout: `gitlog/git.py` (git CLI wrapper, no Qt), `gitlog/commit_dialog.py`, `gitlog/diff_view.py`.
+Layout: `gitlog/git.py` (git CLI wrapper, no Qt), `gitlog/history.py` (log loading + graph layout, no Qt),
+`gitlog/commit_dialog.py`, `gitlog/log_window.py`, `gitlog/diff_view.py`.
+
+When testing the UI headlessly, set `XDG_CONFIG_HOME` to a scratch folder so your real
+settings (`~/.config/gitlog/gitlog.conf`) are left alone.

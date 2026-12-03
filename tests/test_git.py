@@ -10,7 +10,7 @@ def sh(cwd, *args):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
-class RepoTest(unittest.TestCase):
+class RepoFixture(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
@@ -35,7 +35,8 @@ class RepoTest(unittest.TestCase):
     def by_path(self, **kw):
         return {c.path: c for c in self.repo.changes(**kw)}
 
-    # ---------------------------------------------------------------------
+
+class RepoTest(RepoFixture):
     def test_unborn_repo_untracked_line_counts(self):
         self.write("a.txt", "1\n2\n3\n")
         self.write("sub/b.txt", "x")  # no trailing newline
