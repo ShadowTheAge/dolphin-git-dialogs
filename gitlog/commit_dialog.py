@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .diff_view import DiffDialog
+from .diff_view import DiffDialog, open_in_difftool
+from .difftool import find_tool, tool_label, worktree_args
 from .git import FileChange, GitError, Repo
 from .jobs import Jobs
 from .style import STATUS_COLORS
@@ -152,7 +153,7 @@ class CommitDialog(QDialog):
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._context_menu)
-        self.tree.itemDoubleClicked.connect(lambda it, _c: self._show_diff(it))
+        self.tree.itemDoubleClicked.connect(lambda it, _c: self._open_diff(it))
         self.tree.itemChanged.connect(self._on_item_changed)
         hdr = self.tree.header()
         hdr.setStretchLastSection(False)
@@ -331,7 +332,15 @@ class CommitDialog(QDialog):
         selected = self.tree.selectedItems()
         menu = QMenu(self)
         if item:
-            menu.addAction("Show diff", lambda: self._show_diff(item))
+            tool = find_tool(self.repo)
+            if tool:
+                many = [it for it in selected if not it.change.untracked] if len(selected) > 1 else []
+                if len(many) > 1:
+                    menu.addAction(f"Diff {len(many)} selected files in {tool_label(tool)}",
+                                   lambda: self._external_diff(many))
+                else:
+                    menu.addAction(f"Diff in {tool_label(tool)}", lambda: self._external_diff([item]))
+            menu.addAction("Show diff (built-in)", lambda: self._show_diff(item))
             menu.addAction("Open file", lambda: self._open(self.repo.root / item.change.path))
             menu.addAction("Open containing folder",
                            lambda: self._open((self.repo.root / item.change.path).parent))
@@ -344,6 +353,24 @@ class CommitDialog(QDialog):
         menu.addAction("Check all", lambda: self._set_checked(self._items(), True))
         menu.addAction("Uncheck all", lambda: self._set_checked(self._items(), False))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _open_diff(self, item: ChangeItem) -> None:
+        """Double-click: the external diff tool if there is one, else the built-in viewer."""
+        if not self._external_diff([item]):
+            self._show_diff(item)
+
+    def _external_diff(self, items: list[ChangeItem]) -> bool:
+        if len(items) == 1:
+            ch = items[0].change
+            args = worktree_args(self.repo, ch.commit_paths(), untracked=ch.untracked)
+        else:
+            args = worktree_args(self.repo, [p for it in items for p in it.change.commit_paths()], dir_diff=True)
+
+        def failed(msg: str) -> None:
+            QMessageBox.warning(self, "Diff tool", f"The external diff tool failed:\n\n{msg}")
+            if len(items) == 1:
+                self._show_diff(items[0])
+        return open_in_difftool(self, self.repo, args, failed)
 
     def _show_diff(self, item: ChangeItem) -> None:
         try:

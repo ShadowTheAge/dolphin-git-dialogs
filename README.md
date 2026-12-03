@@ -22,7 +22,8 @@ TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
   - **New branch:** creates the branch from the current HEAD, switches to it, and commits there.
   - **Amend last commit** (with no files checked it changes only the message).
   - **Recent messages**; an unfinished message is kept as a draft if you cancel.
-- Double-click a file to see its diff. Right-click for more actions.
+- Double-click a file to open its diff in your external diff tool (see [Diff tool](#diff-tool));
+  right-click for the built-in diff and more actions.
 - Only the checked files are committed. Anything you already staged for other files stays staged.
   (During a merge, git requires the whole index to be committed.)
 
@@ -35,6 +36,7 @@ TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
   active (filtered commits don't form a connected graph).
 - Select a commit to see its details, changed files with line deltas, and the diff
   ("All files", or click one file). Merges are diffed against their first parent.
+  Double-click a file to open it in the external diff tool, or "All files" for a folder comparison.
   Click a parent SHA to jump to it. Right-click a commit to copy its SHA/message.
 - **Search** (Ctrl+F) filters as you type: all fields (message, author, SHA prefix, refs),
   or one of Message / Author / SHA / Refs / Files.
@@ -74,6 +76,20 @@ output. Cancel stops git.
 
 Passwords and SSH passphrases are asked in a KDE prompt (`ksshaskpass`, which can remember them in
 KWallet), never in a terminal.
+
+## Diff tool
+
+Double-clicking a file opens the diff in an external tool through `git difftool`. It uses git's
+`diff.guitool` or `diff.tool` setting; if neither is set, the first installed of Beyond Compare,
+Meld, KDiff3, Kompare, P4Merge, Sublime Merge, Diffuse or TkDiff. For example:
+
+```bash
+git config --global diff.guitool meld
+```
+
+Terminal tools such as vimdiff are skipped (there's no terminal to run them in). With no tool
+available, the built-in diff is shown instead. For uncommitted changes the tool gets the real
+working-tree file, so edits you save there go straight to your file.
 
 ## Install
 

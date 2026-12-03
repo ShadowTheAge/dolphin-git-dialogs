@@ -17,7 +17,8 @@ from PyQt6.QtWidgets import (
 )
 
 from .checkout_dialog import CheckoutDialog, ResetDialog
-from .diff_view import DiffView
+from .diff_view import DiffView, open_in_difftool
+from .difftool import commit_args, find_tool, tool_label
 from .git import GitError, Repo
 from .history import Commit, LogQuery, commit_diff, commit_files, diff_stats, stream_files, stream_log
 from .jobs import Jobs
@@ -411,6 +412,9 @@ class LogWindow(QMainWindow):
         for col in (1, 2, 3):
             fh.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.files.currentItemChanged.connect(lambda *_: self._show_file_diff())
+        self.files.itemDoubleClicked.connect(lambda it, _c: self._external_diff(it))
+        self.files.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.files.customContextMenuRequested.connect(self._files_menu)
         self.diff = DiffView()
 
         left = QSplitter(Qt.Orientation.Vertical)
@@ -679,6 +683,33 @@ class LogWindow(QMainWindow):
         self.jobs.start("stats", lambda: commit_files(self.repo, sha),
                         lambda r: self._files_loaded(sha, r, keep_current=True)
                         if not isinstance(r, Exception) else None)
+
+    def _external_diff(self, item) -> None:
+        """Double-click on a file (or "All files": a folder comparison) opens the external tool."""
+        c = self._selected_commit()
+        if c is None or c.sha != self.current_sha or item is None or not self.current_files:
+            return
+        paths = item.data(0, Qt.ItemDataRole.UserRole)
+        args = commit_args(c.sha, c.parents, paths, dir_diff=paths is None)
+        fail = lambda msg: QMessageBox.warning(self, "Diff tool", f"The external diff tool failed:\n\n{msg}")
+        if not open_in_difftool(self, self.repo, args, fail):
+            self.statusBar().showMessage("No external diff tool found: install Meld, KDiff3 or Kompare, "
+                                         "or set git's diff.guitool.", 10000)
+
+    def _files_menu(self, pos) -> None:
+        item = self.files.itemAt(pos)
+        if item is None or not self.current_files:
+            return
+        menu = QMenu(self)
+        tool = find_tool(self.repo)
+        paths = item.data(0, Qt.ItemDataRole.UserRole)
+        if tool:
+            menu.addAction(f"Diff in {tool_label(tool)}" if paths else f"Compare all files in {tool_label(tool)}",
+                           lambda: self._external_diff(item))
+        if paths:
+            menu.addAction("Copy path", lambda: QGuiApplication.clipboard().setText(str(self.repo.root / paths[0])))
+        if not menu.isEmpty():
+            menu.exec(self.files.viewport().mapToGlobal(pos))
 
     def _show_file_diff(self) -> None:
         if not self.current_sha:

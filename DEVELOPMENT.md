@@ -36,7 +36,8 @@ The screenshots in `docs/screenshots/` are rendered from these repos.
 | `gitlog/log_window.py` | log window, commit model, graph and ref-badge delegates |
 | `gitlog/checkout_dialog.py` | checkout and reset dialogs |
 | `gitlog/remote_dialogs.py` | fetch/pull/push option dialogs and the progress window |
-| `gitlog/diff_view.py` | diff highlighter and viewer |
+| `gitlog/diff_view.py` | diff highlighter and viewer, launching the external diff tool |
+| `gitlog/difftool.py` | external diff tool detection and `git difftool` arguments, no Qt |
 | `bin/gitlog`, `install.sh`, `servicemenu/` | launcher and Dolphin service menu |
 
 ## Implementation notes
@@ -58,3 +59,9 @@ The screenshots in `docs/screenshots/` are rendered from these repos.
 - Network operations run in a `QProcess` with git's progress output shown live. Credentials go
   through `ksshaskpass` (`SSH_ASKPASS`/`GIT_ASKPASS`, `GIT_TERMINAL_PROMPT=0`); force-push uses
   `--force-with-lease`.
+- External diffs run `git difftool --no-prompt --tool=X` detached from the window (the tool
+  outlives it) and with the user's locale. git extracts the old versions to temp files and removes
+  them when the tool exits. Several files use `--dir-diff`; untracked files use
+  `--no-index /dev/null FILE` (exit code 1 there just means "different"). A failure within 1.5 s
+  (unknown tool, tool not starting) falls back to the built-in viewer. Tests use a fake tool defined
+  with `difftool.<name>.cmd`.

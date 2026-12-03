@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QFontDatabase, QKeySequence, QShortcut, QSyntaxHighlighter, QTextCharFormat
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit, QVBoxLayout
 
@@ -70,3 +70,29 @@ class DiffDialog(QDialog):
         lay.addWidget(view)
         lay.addWidget(buttons)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.close)
+
+
+def open_in_difftool(parent, repo, args: list[str], on_fail) -> bool:
+    """Open a diff in the external tool (see difftool.py). Returns False when no tool is
+    available, so the caller can fall back to the built-in viewer. `on_fail(message)` is called if
+    the tool fails to start (git reports that within a moment; later failures go unnoticed)."""
+    from .difftool import exit_ok, find_tool, launch
+    tool = find_tool(repo)
+    if tool is None:
+        return False
+    try:
+        proc = launch(repo, tool, args)
+    except OSError as e:
+        on_fail(str(e))
+        return True
+
+    def check() -> None:
+        if proc.poll() is not None and not exit_ok(args, proc.returncode):
+            err = proc.stderr.read().decode(errors="replace").strip()
+            on_fail(err or f"git difftool --tool={tool} exited with code {proc.returncode}")
+    timer = QTimer(parent)   # owned by the window: no callback after it is closed
+    timer.setSingleShot(True)
+    timer.timeout.connect(check)
+    timer.timeout.connect(timer.deleteLater)
+    timer.start(1500)
+    return True
