@@ -19,7 +19,9 @@ python3 scripts/make_test_repos.py --big 200000   # also a big linear repo
 All remotes are local bare repos, so nothing touches the network, and hashes are identical
 on every run. `testrepos/work` has a diverged `main` (1 to push, 2 to pull), a branch to push,
 a branch without upstream, a second remote with an extra branch and uncommitted changes;
-`testrepos/conflict` conflicts on pull; also `noremote/` and `empty/`. See the script's
+`testrepos/conflict` conflicts on pull; `testrepos/merge` has branches that merge cleanly,
+fast-forward, or conflict in every way (both modified, deleted by one side, both added);
+also `noremote/` and `empty/`. See the script's
 docstring for details. `tests/test_remote.py` builds the same repos in a temp folder.
 
 The screenshots in `docs/screenshots/` are rendered from these repos.
@@ -35,6 +37,8 @@ The screenshots in `docs/screenshots/` are rendered from these repos.
 | `gitlog/commit_dialog.py` | commit dialog |
 | `gitlog/log_window.py` | log window, commit model, graph and ref-badge delegates |
 | `gitlog/checkout_dialog.py` | checkout and reset dialogs |
+| `gitlog/merge.py` | merge arguments, conflict list, resolve / abort / continue, no Qt |
+| `gitlog/merge_dialog.py` | merge dialog and resolve window |
 | `gitlog/remote_dialogs.py` | fetch/pull/push option dialogs and the progress window |
 | `gitlog/diff_view.py` | diff highlighter and viewer, launching the external diff tool |
 | `gitlog/difftool.py` | external diff tool detection and `git difftool` arguments, no Qt |
@@ -65,3 +69,13 @@ The screenshots in `docs/screenshots/` are rendered from these repos.
   `--no-index /dev/null FILE` (exit code 1 there just means "different"). A failure within 1.5 s
   (unknown tool, tool not starting) falls back to the built-in viewer. Tests use a fake tool defined
   with `difftool.<name>.cmd`.
+- Conflicts come from `git ls-files -u` (index only, no working-tree scan); the set of stages per
+  path (1 base, 2 A/ours, 3 B/theirs) gives the conflict kind. The operation in progress is read
+  from `.git` (`MERGE_HEAD`, `rebase-merge/`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`).
+- "Use A/B" is `checkout --ours/--theirs` + `add`, or `rm` when that side has no stage. Merge
+  tools run through `git mergetool` (which marks the file resolved when the tool reports success);
+  delete/modify conflicts, symlinks and submodules are not offered to the tool.
+- Finishing a merge is `commit --cleanup=strip -F -`; a rebase / cherry-pick / revert is
+  `--continue` with `GIT_EDITOR=true`, and may stop again on the next commit.
+- With `--squash` / `--no-commit`, `--autostash` keeps the stash in `MERGE_AUTOSTASH` until the
+  commit, which then re-applies it.

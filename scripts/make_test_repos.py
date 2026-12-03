@@ -18,6 +18,10 @@ Layout (all "remotes" are local bare repos, so nothing touches the network):
                    uncommitted: 1 modified file, 1 staged file, 1 untracked file
                    remotes: origin, backup
   conflict/      main conflicts with upstream on the same line (pull -> conflict)
+  merge/         branches to merge into main (no remote):
+                   clean            merges without conflicts
+                   ff-ahead         main can fast-forward to it
+                   conflicts        both modified (2 files), deleted by B, both added
   noremote/      a few commits, no remotes
   empty/         git init, no commits
   big/           only with --big N: N linear commits (performance)
@@ -158,11 +162,51 @@ def make() -> None:
     git(col, "push", "-q", "origin", "main")
     git(con, "fetch", "-q")
 
+    make_merge()
+
     # --- simple cases --------------------------------------------------------------
     nr = init(ROOT / "noremote")
     for i in range(1, 4):
         commit(nr, "file.txt", f"version {i}\n", f"Version {i}")
     init(ROOT / "empty")
+
+
+def make_merge() -> None:
+    m = init(ROOT / "merge")
+    app = ["import sys", "", "def main():", "    print('hello')", "    return 0", "",
+           "if __name__ == '__main__':", "    sys.exit(main())"]
+    write(m, "app.py", lines(*app))
+    write(m, "config.ini", lines("[app]", "color = blue", "size = 10"))
+    write(m, "old.txt", lines("legacy notes"))
+    git(m, "add", "-A")
+    git(m, "commit", "-q", "-m", "Base")
+
+    git(m, "switch", "-q", "-c", "clean")
+    commit(m, "feature.py", lines("def feature():", "    return 42"), "Add feature module", "Carol")
+
+    git(m, "switch", "-q", "-c", "conflicts", "main")
+    commit(m, "config.ini", lines("[app]", "color = green", "size = 10"), "Make it green", "Bob")
+    theirs = app.copy()
+    theirs[3] = "    print('hello from the branch')"
+    write(m, "app.py", lines(*theirs))
+    write(m, "new.txt", lines("their version"))
+    git(m, "rm", "-q", "old.txt")
+    git(m, "add", "-A")
+    git(m, "commit", "-q", "-m", "Rework greeting, drop old notes", author="Bob")
+
+    git(m, "switch", "-q", "main")
+    ours = app.copy()
+    ours[3] = "    print('hello from main')"
+    write(m, "app.py", lines(*ours))
+    write(m, "config.ini", lines("[app]", "color = red", "size = 10"))
+    write(m, "old.txt", lines("legacy notes", "still needed"))
+    write(m, "new.txt", lines("our version"))
+    git(m, "add", "-A")
+    git(m, "commit", "-q", "-m", "Main: red, keep notes")
+
+    git(m, "switch", "-q", "-c", "ff-ahead")
+    commit(m, "docs.md", lines("# Docs"), "Add docs")
+    git(m, "switch", "-q", "main")
 
 
 def make_big(n: int) -> None:

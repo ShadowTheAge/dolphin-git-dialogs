@@ -37,17 +37,23 @@ def _config(repo: Repo, key: str) -> str | None:
     return p.stdout.decode().strip() or None if p.returncode == 0 else None
 
 
-def find_tool(repo: Repo) -> str | None:
-    """The difftool to use: the configured one (diff.guitool, then diff.tool) if it can run
-    without a terminal, otherwise the first installed tool from GUI_TOOLS. None if there's none."""
-    for key in ("diff.guitool", "diff.tool"):
+# Kompare only compares; the others can also merge.
+MERGE_TOOLS = [(n, b) for n, b in GUI_TOOLS if n != "kompare"]
+
+
+def find_tool(repo: Repo, merge: bool = False) -> str | None:
+    """The diff tool (or merge tool) to use: the configured one (diff.guitool, then diff.tool;
+    merge.guitool, then merge.tool) if it can run without a terminal, otherwise the first installed
+    tool from GUI_TOOLS / MERGE_TOOLS. None if there's none."""
+    keys = ("merge.guitool", "merge.tool") if merge else ("diff.guitool", "diff.tool")
+    for key in keys:
         name = _config(repo, key)
         if not name or name in TERMINAL_TOOLS:
             continue
         binary = _BINARIES.get(name)
         if binary is None or shutil.which(binary):  # custom (difftool.<name>.cmd) tools are trusted
             return name
-    for name, binary in GUI_TOOLS:
+    for name, binary in (MERGE_TOOLS if merge else GUI_TOOLS):
         if shutil.which(binary):
             return name
     return None

@@ -3,7 +3,7 @@
 TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
 
 > **Scope:** this is not an attempt to recreate TortoiseGit. It reimplements a few of its most
-> commonly used windows: commit, log, checkout/reset and fetch/pull/push.
+> commonly used windows: commit, log, checkout/reset, merge/resolve and fetch/pull/push.
 
 > **AI-generated:** this project was written entirely by an AI (Claude, via Claude Code),
 > directed and tested by a human.
@@ -55,6 +55,33 @@ TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
 - **Reset**: right-click → *Reset current branch to here…* with Soft / Mixed / Hard. Shows how many
   commits leave the branch, and warns when the commit isn't in the branch's history.
 
+## Merge and resolve conflicts
+
+| Merge | Resolve |
+|---|---|
+| ![Merge dialog](docs/screenshots/merge.png) | ![Resolve window](docs/screenshots/resolve.png) |
+
+- **Merge**: in the log window, right-click a commit → *Merge into main…* (or *Merge feature/x into
+  main…* for one of its branches/tags). Choose the branch, tag or the commit itself, and:
+  fast-forward when possible / always create a merge commit / fast-forward only; squash; don't
+  commit (review first); stash local changes first; an optional message. Shows how many commits
+  will be merged and whether a fast-forward is possible.
+- If the merge conflicts, the **Resolve** window opens. It also opens after a pull that stops on
+  conflicts, from Dolphin (**Git → Resolve conflicts…**), and from the log window's
+  *Resolve conflicts* toolbar button, which appears while there are conflicts.
+- **Resolve** lists the conflicted files and what happened to each (both modified, deleted by one
+  side, both added). For the selected files:
+  - **Resolve in KDiff3…** (or double-click): opens base, A and B in your merge tool; saving
+    the result marks the file resolved. Uses git's `merge.guitool` / `merge.tool`, otherwise the
+    first installed of Beyond Compare, Meld, KDiff3, P4Merge, Sublime Merge, Diffuse, TkDiff.
+  - **Use A** / **Use B**: take one side's version (A = the branch you merge into, B = the one
+    being merged); if that side deleted the file, it is deleted.
+  - **Mark as resolved** after editing the file yourself (warns if conflict markers are left).
+- **Commit** becomes available when nothing is left (with an editable message);
+  **Abort merge** goes back to how things were before. The same window handles a rebase,
+  cherry-pick or revert that stopped on conflicts (*Continue* instead of *Commit*), and conflicts
+  left by a stash.
+
 ## Fetch, pull, push
 
 | Pull | Push |
@@ -103,7 +130,7 @@ bash install.sh --uninstall
 The launcher points at this checkout, so code changes apply right away. Restart Dolphin if the
 Git submenu doesn't show up.
 
-Command line: `gitlog commit|log|fetch|pull|push [PATH ...]`.
+Command line: `gitlog commit|log|resolve|fetch|pull|push [PATH ...]`.
 
 ## Big repositories
 

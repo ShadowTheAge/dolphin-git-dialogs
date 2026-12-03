@@ -30,8 +30,10 @@ _live: set[subprocess.Popen] = set()
 _live_lock = threading.Lock()
 
 
-def popen(args: list[str], cwd: str | Path, **kw) -> subprocess.Popen:
-    proc = subprocess.Popen(["git", "-c", "core.quotepath=false", *args], cwd=cwd, env=_ENV, **kw)
+def popen(args: list[str], cwd: str | Path, *, env: dict | None = None, **kw) -> subprocess.Popen:
+    """env: extra variables on top of the usual git environment."""
+    proc = subprocess.Popen(["git", "-c", "core.quotepath=false", *args], cwd=cwd,
+                            env={**_ENV, **env} if env else _ENV, **kw)
     with _live_lock:
         _live.add(proc)
     return proc
@@ -50,9 +52,9 @@ def kill_all() -> None:
             p.kill()
 
 
-def run(args: list[str], cwd: str | Path, *, input: bytes | None = None,
+def run(args: list[str], cwd: str | Path, *, input: bytes | None = None, env: dict | None = None,
         check: bool = True, ok_codes: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess:
-    p = popen(args, cwd, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+    p = popen(args, cwd, env=env, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         stdout, stderr = p.communicate(input)
@@ -153,8 +155,9 @@ class Repo:
         return (self.git_dir() / "MERGE_HEAD").exists()
 
     def pending_message(self) -> str:
-        """Message prepared by git for a merge / revert / cherry-pick, if any."""
-        f = self.git_dir() / "MERGE_MSG"
+        """Message prepared by git for a merge / squash merge / revert / cherry-pick, if any."""
+        gd = self.git_dir()
+        f = gd / "MERGE_MSG" if (gd / "MERGE_MSG").exists() else gd / "SQUASH_MSG"
         if f.exists():
             lines = f.read_text(errors="replace").splitlines()
             return "\n".join(l for l in lines if not l.startswith("#")).strip()

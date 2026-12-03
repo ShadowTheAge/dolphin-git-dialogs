@@ -365,6 +365,11 @@ class LogWindow(QMainWindow):
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         tb.addWidget(spacer)
+        self.resolve_btn = QPushButton("Resolve conflicts…")
+        self.resolve_btn.setStyleSheet(f"color: {REMOVED}; font-weight: bold;")
+        self.resolve_btn.clicked.connect(self.open_resolve)
+        self.resolve_action = tb.addWidget(self.resolve_btn)
+        self.resolve_action.setVisible(False)
         for btn in self._remote_buttons:
             tb.addWidget(btn)
         tb.addSeparator()
@@ -469,6 +474,19 @@ class LogWindow(QMainWindow):
             self._load_files()
         self._update_status()
         self.jobs.start("tracking", self._tracking_info, self._show_tracking)
+        self.jobs.start("conflicts", self._conflict_info, self._show_conflicts)
+
+    def _conflict_info(self) -> tuple[int, str | None]:
+        from .merge import conflicts, operation
+        return len(conflicts(self.repo)), operation(self.repo).kind
+
+    def _show_conflicts(self, result) -> None:
+        n, op = (0, None) if isinstance(result, Exception) else result
+        self.resolve_action.setVisible(bool(n or op))
+        if n:
+            self.resolve_btn.setText(f"Resolve conflicts ({n})…")
+        elif op:
+            self.resolve_btn.setText(f"Finish {op}…")
 
     def _tracking_info(self) -> str:
         branch = self.repo.git("branch", "--show-current").strip()
@@ -773,6 +791,12 @@ class LogWindow(QMainWindow):
                 menu.addAction(f"Checkout {ref.name}…", lambda r=ref: self.open_checkout(c, r))
         menu.addAction("Reset current branch to here…", lambda: self.open_reset(c))
         menu.addSeparator()
+        into = self.repo.git("branch", "--show-current").strip() or "HEAD"
+        menu.addAction(f"Merge into {into}…", lambda: self.open_merge(c))
+        for ref in c.refs:
+            if ref.kind in ("head", "remote", "tag") and not ref.current:
+                menu.addAction(f"Merge {ref.name} into {into}…", lambda r=ref: self.open_merge(c, r))
+        menu.addSeparator()
         menu.addAction("Copy SHA", lambda: cb.setText(c.sha))
         menu.addAction("Copy short SHA", lambda: cb.setText(c.sha[:8]))
         menu.addAction("Copy subject", lambda: cb.setText(c.subject))
@@ -783,6 +807,34 @@ class LogWindow(QMainWindow):
         dlg = CheckoutDialog(self.repo, commit, ref, self)
         if dlg.exec():
             self._after_action(f"Checked out {dlg.target().label}.", dlg.output)
+
+    def open_merge(self, commit: Commit, ref=None) -> None:
+        from .merge_dialog import MergeDialog
+        dlg = MergeDialog(self.repo, commit, ref, self)
+        if not dlg.exec():
+            return
+        what = dlg.rev()[1]
+        if dlg.status == "conflicts":
+            self.reload()
+            self.open_resolve()
+        elif dlg.uncommitted:
+            self.reload()
+            if QMessageBox.question(self, "Merge", f"Merged {what} without committing: the changes are staged."
+                                    "\n\nOpen the commit dialog now?") == QMessageBox.StandardButton.Yes:
+                self.open_commit()
+        else:
+            self._after_action(f"Merged {what} into {dlg.into}.", dlg.output)
+
+    def open_resolve(self) -> None:
+        from .merge_dialog import open_resolve
+        open_resolve(self.repo, self)
+        self.reload()
+
+    def open_commit(self) -> None:
+        from .commit_dialog import CommitDialog
+        self._commit_dlg = CommitDialog(self.repo, [self.repo.relpath(str(self.repo.root))])
+        self._commit_dlg.finished.connect(lambda _r: self.reload())
+        self._commit_dlg.show()
 
     def open_reset(self, commit: Commit) -> None:
         try:

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Service
 MimeType=all/all;
-Actions=commit;log;_SEPARATOR_;pull;push;fetch;
+Actions=commit;log;resolve;_SEPARATOR_;pull;push;fetch;
 # TopLevel puts the Git submenu after the other service-menu entries (the lowest a
 # service menu can go; plugin actions, Copy To/Move To and Properties still follow).
 X-KDE-Priority=TopLevel
@@ -16,6 +16,11 @@ Exec=@LAUNCHER@ commit %F
 Name=Show log
 Icon=deep-history
 Exec=@LAUNCHER@ log %F
+
+[Desktop Action resolve]
+Name=Resolve conflicts…
+Icon=vcs-merge
+Exec=@LAUNCHER@ resolve %F
 
 [Desktop Action pull]
 Name=Pull…

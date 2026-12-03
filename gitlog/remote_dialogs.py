@@ -363,4 +363,13 @@ def run_remote_op(kind: str, repo: Repo, parent=None) -> bool:
         return False
     prog = ProgressDialog(repo, kind.title(), dlg.args(), parent)
     prog.exec()
+    if kind == "pull" and not prog.succeeded:
+        from .merge import conflicts
+        try:
+            stopped = bool(conflicts(repo))
+        except GitError:
+            stopped = False
+        if stopped:
+            from .merge_dialog import open_resolve
+            open_resolve(repo, parent)
     return True
