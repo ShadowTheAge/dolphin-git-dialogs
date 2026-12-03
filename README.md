@@ -31,6 +31,21 @@ TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
 - **Show** picks how many recent commits are loaded (default last 5,000). Search covers only what
   is loaded; when the limit is hit the status bar offers **load all history**.
 
+## Big repositories
+
+All git work runs in background threads, and closing a window kills its git processes.
+History streams in git's default (date) order. `--date-order`/`--topo-order` would make git
+walk the whole history first. Diffs over 1 MB are cut off.
+
+If it's still slow, the repo itself usually needs maintenance. Many pack files and a stale
+commit-graph make every git command slow:
+
+```bash
+git count-objects -v                                 # "packs:" should be small
+git commit-graph write --reachable --changed-paths  # fast history + per-path log
+git maintenance run --task=incremental-repack       # or: git gc
+```
+
 ## Install
 
 Requires `git` and PyQt6 (`sudo apt install python3-pyqt6`).

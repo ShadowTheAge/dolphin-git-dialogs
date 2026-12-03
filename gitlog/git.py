@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,12 +25,42 @@ class GitError(Exception):
     pass
 
 
+# Every git process we start, so a closing window can kill them instead of waiting.
+_live: set[subprocess.Popen] = set()
+_live_lock = threading.Lock()
+
+
+def popen(args: list[str], cwd: str | Path, **kw) -> subprocess.Popen:
+    proc = subprocess.Popen(["git", "-c", "core.quotepath=false", *args], cwd=cwd, env=_ENV, **kw)
+    with _live_lock:
+        _live.add(proc)
+    return proc
+
+
+def forget(proc: subprocess.Popen) -> None:
+    with _live_lock:
+        _live.discard(proc)
+
+
+def kill_all() -> None:
+    with _live_lock:
+        procs = list(_live)
+    for p in procs:
+        if p.poll() is None:
+            p.kill()
+
+
 def run(args: list[str], cwd: str | Path, *, input: bytes | None = None,
         check: bool = True, ok_codes: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess:
-    proc = subprocess.run(
-        ["git", "-c", "core.quotepath=false", *args],
-        cwd=cwd, input=input, capture_output=True, env=_ENV,
-    )
+    p = popen(args, cwd, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        stdout, stderr = p.communicate(input)
+    finally:
+        forget(p)
+    proc = subprocess.CompletedProcess(p.args, p.returncode, stdout, stderr)
+    if p.returncode < 0:
+        raise GitError("cancelled")
     if check and proc.returncode not in ok_codes:
         msg = proc.stderr.decode(errors="replace").strip() or proc.stdout.decode(errors="replace").strip()
         raise GitError(msg or f"git {' '.join(args)} failed with code {proc.returncode}")

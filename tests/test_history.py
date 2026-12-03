@@ -1,6 +1,7 @@
 import unittest
 
-from gitlog.history import GraphBuilder, LogQuery, commit_diff, commit_files, parse_refs, stream_files, stream_log
+from gitlog.history import (GraphBuilder, LogQuery, commit_diff, commit_files, diff_stats, parse_refs,
+                            stream_files, stream_log)
 from tests.test_git import RepoFixture, sh
 
 
@@ -50,6 +51,15 @@ class GraphTest(unittest.TestCase):
         r = g.add("q", ["r", "p"]) # merge whose 2nd parent p is lane 0
         self.assertIn((0, 0), r.down)   # lane 0 continues
         self.assertIn((1, 0), r.down)   # and q links into it
+
+
+class GraphOrderTest(unittest.TestCase):
+    def test_parent_shown_before_child_does_not_leave_dangling_lane(self):
+        g = GraphBuilder()
+        g.add("p", [])          # clock skew: parent first
+        c = g.add("c", ["p"])
+        self.assertEqual(c.down, [])
+        self.assertEqual(g.lanes, [])
 
 
 class HistoryRepoTest(RepoFixture):
@@ -104,9 +114,47 @@ class HistoryRepoTest(RepoFixture):
         head = self.repo.git("rev-parse", "HEAD").strip()
         files = commit_files(self.repo, head)
         self.assertEqual([(f.path, f.status, f.added, f.removed) for f in files], [("a.txt", "M", 1, 0)])
-        self.assertIn("+2", commit_diff(self.repo, head, ["a.txt"]))
+        self.assertIn("+2", commit_diff(self.repo, head, ["a.txt"])[0])
         merge = self.repo.git("rev-parse", "HEAD~1").strip()
         self.assertEqual([f.path for f in commit_files(self.repo, merge)], ["side.txt"])
+
+    def test_commit_files_rename_and_binary(self):
+        self.write("old.txt", "1\n2\n3\n")
+        self.commit_all("one")
+        sh(self.dir, "mv", "old.txt", "new.txt")
+        (self.dir / "img.bin").write_bytes(b"\0\1")
+        self.write("x.txt", "x\n")
+        self.commit_all("two")
+        files = {f.path: f for f in commit_files(self.repo, "HEAD")}
+        self.assertEqual((files["new.txt"].status, files["new.txt"].orig_path), ("R", "old.txt"))
+        self.assertEqual((files["new.txt"].added, files["new.txt"].removed), (0, 0))
+        self.assertEqual((files["img.bin"].status, files["img.bin"].added), ("A", None))
+        self.assertEqual((files["x.txt"].added, files["x.txt"].removed), (1, 0))
+
+    def test_diff_stats_match_numstat(self):
+        self.write("old.txt", "1\n2\n3\n4\n5\n6\n7\n8\n")
+        self.write("gone.txt", "-- not a header\n--- tricky\n")
+        self.write("my file.txt", "a\n")
+        self.commit_all("one")
+        self.write("old.txt", "1\n2\n3\n4\n5\n6\n7\nEIGHT\n+++ x\n")
+        sh(self.dir, "mv", "old.txt", "new.txt")
+        (self.dir / "gone.txt").unlink()
+        self.write("my file.txt", "b\n")
+        (self.dir / "img.bin").write_bytes(b"\0\1")
+        self.commit_all("two")
+        expected = {f.path: (f.added, f.removed) for f in commit_files(self.repo, "HEAD")}
+        text, truncated = commit_diff(self.repo, "HEAD")
+        self.assertFalse(truncated)
+        self.assertEqual(diff_stats(text), expected)
+
+    def test_commit_diff_truncates(self):
+        self.write("big.txt", "x" * 50 + "\n" * 1)
+        self.commit_all("one")
+        self.write("big.txt", "".join(f"line {i}\n" for i in range(5000)))
+        self.commit_all("two")
+        text, truncated = commit_diff(self.repo, "HEAD", max_bytes=2000)
+        self.assertTrue(truncated)
+        self.assertLess(len(text), 2200)
 
     def test_stream_files(self):
         self.make_history()

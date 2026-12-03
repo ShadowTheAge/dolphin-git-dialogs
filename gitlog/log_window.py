@@ -18,7 +18,9 @@ from PyQt6.QtWidgets import (
 
 from .diff_view import DiffView
 from .git import GitError, Repo
-from .history import Commit, LogQuery, commit_details, commit_diff, commit_files, stream_files, stream_log
+from .history import Commit, LogQuery, commit_diff, commit_files, diff_stats, stream_files, stream_log
+from .jobs import Jobs
+from .style import ADDED, MUTED, REMOVED, STATUS_COLORS, STATUS_NAMES
 
 COL_GRAPH, COL_SUBJECT, COL_AUTHOR, COL_DATE, COL_SHA = range(5)
 LANE_W = 14
@@ -274,6 +276,8 @@ class LogWindow(QMainWindow):
         self.pending_select: str | None = None
         self.current_sha: str | None = None
         self.current_files = []
+        self._stats_pending: str | None = None
+        self.jobs = Jobs(self)
 
         scope_txt = repo.root.name + ("" if not self.scope else " / " + ", ".join(self.scope))
         self.setWindowTitle(f"Log - {scope_txt}")
@@ -531,73 +535,129 @@ class LogWindow(QMainWindow):
         if c is None or c.sha == self.current_sha:
             return
         self.current_sha = c.sha
-        try:
-            d = commit_details(self.repo, c.sha)
-            self.current_files = commit_files(self.repo, c.sha)
-        except GitError as e:
-            self.info.setPlainText(str(e))
-            return
-        self.info.setHtml(self._details_html(c, d))
+        self.current_files = []
+        self.info.setHtml(self._details_html(c))
+        self.files.clear()
+        self.files.addTopLevelItem(QTreeWidgetItem(["Loading…"]))
+        self.diff.setPlainText("Loading…")
+        sha = c.sha
+        # One git process at a time (parallel ones make a hard disk seek back and forth):
+        # file list without line counts (trees only, fast) -> diff -> line counts (now cached).
+        self._stats_pending = sha
+        self.jobs.start("files", lambda: commit_files(self.repo, sha, stats=False),
+                        lambda r: self._files_loaded(sha, r, then_diff=True))
 
-        scope = [] if self.whole_cb.isChecked() else self.scope
-        in_scope = lambda p: not scope or any(p == s or p.startswith(s.rstrip("/") + "/") for s in scope)
+    def _files_loaded(self, sha: str, result, then_diff: bool = False, keep_current: bool = False) -> None:
+        if sha != self.current_sha:
+            return
+        selected_paths = None
+        if keep_current and self.files.currentItem():
+            selected_paths = self.files.currentItem().data(0, Qt.ItemDataRole.UserRole)
         self.files.blockSignals(True)
         self.files.clear()
-        add = sum(f.added or 0 for f in self.current_files)
-        rem = sum(f.removed or 0 for f in self.current_files)
-        all_item = QTreeWidgetItem([f"All files ({len(self.current_files)})", "", f"+{add}", f"−{rem}"])
+        if isinstance(result, Exception):
+            self.files.addTopLevelItem(QTreeWidgetItem([str(result)]))
+            self.files.blockSignals(False)
+            return
+        self.current_files = result
+        scope = [] if self.whole_cb.isChecked() else self.scope
+        in_scope = lambda p: not scope or any(p == s or p.startswith(s.rstrip("/") + "/") for s in scope)
+        have_stats = any(f.added is not None or f.removed is not None for f in result) or not then_diff
+        fmt = lambda n: ("bin" if n is None else str(n)) if have_stats else "…"
+        add = sum(f.added or 0 for f in result)
+        rem = sum(f.removed or 0 for f in result)
+        all_item = QTreeWidgetItem([f"All files ({len(result)})", "",
+                                    f"+{add}" if have_stats else "…", f"−{rem}" if have_stats else "…"])
         font = all_item.font(0)
         font.setItalic(True)
         all_item.setFont(0, font)
         self.files.addTopLevelItem(all_item)
-        grey = QColor("#9ca3af")
-        names = {"A": "Added", "M": "Modified", "D": "Deleted", "R": "Renamed", "C": "Copied", "T": "Type"}
-        for f in self.current_files:
+        grey = QColor(MUTED)
+        for f in result:
             label = f.path if not f.orig_path else f"{f.path}  ←  {f.orig_path}"
-            it = QTreeWidgetItem([label, names.get(f.status, f.status),
-                                  "bin" if f.added is None else f"+{f.added}",
-                                  "bin" if f.removed is None else f"−{f.removed}"])
+            status = STATUS_NAMES.get(f.status, f.status)
+            it = QTreeWidgetItem([label, status,
+                                  ("+" if f.added is not None else "") + fmt(f.added),
+                                  ("−" if f.removed is not None else "") + fmt(f.removed)])
             it.setData(0, Qt.ItemDataRole.UserRole, [f.path] + ([f.orig_path] if f.orig_path else []))
-            it.setForeground(2, QColor("#16a34a") if f.added else grey)
-            it.setForeground(3, QColor("#dc2626") if f.removed else grey)
-            if not in_scope(f.path):
-                it.setForeground(0, grey)
+            color = QColor(STATUS_COLORS.get(status, MUTED))
+            if not in_scope(f.path):   # outside the selected file/folder: dimmed
+                color.setAlpha(110)
+            it.setForeground(0, color)
+            it.setForeground(1, color)
+            it.setForeground(2, QColor(ADDED) if f.added else grey)
+            it.setForeground(3, QColor(REMOVED) if f.removed else grey)
             for col in (2, 3):
                 it.setTextAlignment(col, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.files.addTopLevelItem(it)
         for col in (2, 3):
             all_item.setTextAlignment(col, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.files.setCurrentItem(all_item)
+        current = all_item
+        if selected_paths:
+            for i in range(1, self.files.topLevelItemCount()):
+                if self.files.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole) == selected_paths:
+                    current = self.files.topLevelItem(i)
+        self.files.setCurrentItem(current)
         self.files.blockSignals(False)
-        self._show_file_diff()
+        if then_diff:
+            self._show_file_diff()
+
+    def _load_stats(self, sha: str) -> None:
+        if self._stats_pending != sha:
+            return
+        self._stats_pending = None
+        self.jobs.start("stats", lambda: commit_files(self.repo, sha),
+                        lambda r: self._files_loaded(sha, r, keep_current=True)
+                        if not isinstance(r, Exception) else None)
 
     def _show_file_diff(self) -> None:
         if not self.current_sha:
             return
         item = self.files.currentItem()
         paths = item.data(0, Qt.ItemDataRole.UserRole) if item else None
-        try:
-            self.diff.set_diff(commit_diff(self.repo, self.current_sha, paths))
-        except GitError as e:
-            self.diff.setPlainText(str(e))
+        sha = self.current_sha
+        self.jobs.start("diff", lambda: commit_diff(self.repo, sha, paths),
+                        lambda r: self._diff_loaded(sha, paths, r))
 
-    def _details_html(self, c: Commit, d: dict) -> str:
+    def _diff_loaded(self, sha: str, paths, result) -> None:
+        if sha != self.current_sha:
+            return
+        if isinstance(result, Exception):
+            self.diff.setPlainText(str(result))
+            return
+        text, truncated = result
+        self.diff.set_diff(text)
+        if self._stats_pending != sha:
+            return
+        if paths is None and not truncated and self.current_files:
+            # complete all-files diff: count lines from it instead of running git again
+            stats = diff_stats(text)
+            if all(f.path in stats for f in self.current_files):
+                self._stats_pending = None
+                for f in self.current_files:
+                    f.added, f.removed = stats[f.path]
+                self._files_loaded(sha, self.current_files, keep_current=True)
+                return
+        self._load_stats(sha)
+
+    def _details_html(self, c: Commit) -> str:
         e = html.escape
-        parents = " ".join(f"<a href='commit:{p}'>{p[:8]}</a>" for p in d["parents"]) or "(root commit)"
+        when = lambda t: QDateTime.fromSecsSinceEpoch(t).toString("yyyy-MM-dd HH:mm:ss")
+        parents = " ".join(f"<a href='commit:{p}'>{p[:8]}</a>" for p in c.parents) or "(root commit)"
         rows = [
-            ("SHA", f"<code>{e(d['sha'])}</code>"),
-            ("Author", f"{e(d['author'])} &lt;{e(d['email'])}&gt; · {e(d['date'].replace('T', ' '))}"),
+            ("SHA", f"<code>{c.sha}</code>"),
+            ("Author", f"{e(c.author)} &lt;{e(c.email)}&gt; · {when(c.time)}"),
         ]
-        if (d["committer"], d["cemail"]) != (d["author"], d["email"]) or d["cdate"] != d["date"]:
-            rows.append(("Committer", f"{e(d['committer'])} &lt;{e(d['cemail'])}&gt; · "
-                                      f"{e(d['cdate'].replace('T', ' '))}"))
+        if (c.committer, c.cemail) != (c.author, c.email) or c.ctime != c.time:
+            rows.append(("Committer", f"{e(c.committer)} &lt;{e(c.cemail)}&gt; · {when(c.ctime)}"))
         rows.append(("Parents", parents))
         if c.refs:
             rows.append(("Refs", ", ".join(e(r.name) for r in c.refs)))
+        message = (c.subject + "\n\n" + c.body).strip()
         table = "".join(f"<tr><td style='color:gray;padding-right:8px'>{k}</td><td>{v}</td></tr>"
                         for k, v in rows)
         return (f"<table cellspacing=0>{table}</table>"
-                f"<pre style='white-space:pre-wrap;font-family:sans-serif'>{e(d['message'])}</pre>")
+                f"<pre style='white-space:pre-wrap;font-family:sans-serif'>{e(message)}</pre>")
 
     # ---- misc --------------------------------------------------------------
     def _commit_menu(self, pos) -> None:
@@ -655,6 +715,7 @@ class LogWindow(QMainWindow):
         s.setValue("log/searchMode", self.mode_combo.currentText())
         for w in self.workers:
             w.stop()
+        self.jobs.shutdown()   # kills every git process this window started
         for w in list(self.workers):
-            w.wait(2000)
+            w.wait(3000)
         super().closeEvent(event)

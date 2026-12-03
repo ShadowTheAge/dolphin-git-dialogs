@@ -15,15 +15,13 @@ from PyQt6.QtWidgets import (
 
 from .diff_view import DiffDialog
 from .git import FileChange, GitError, Repo
+from .jobs import Jobs
+from .style import STATUS_COLORS
 
 COL_PATH, COL_STATUS, COL_ADD, COL_DEL = range(4)
 MAX_RECENT = 25
 SUBJECT_LIMIT = 72
 
-STATUS_COLORS = {
-    "Modified": "#3b82f6", "Added": "#16a34a", "Deleted": "#dc2626", "Renamed": "#9333ea",
-    "Copied": "#9333ea", "Conflicted": "#ea580c", "Unversioned": "#808080",
-}
 
 
 class ChangeItem(QTreeWidgetItem):
@@ -34,7 +32,9 @@ class ChangeItem(QTreeWidgetItem):
         self.setText(COL_PATH, path)
         self.setToolTip(COL_PATH, path)
         self.setText(COL_STATUS, change.status)
-        self.setForeground(COL_STATUS, QColor(STATUS_COLORS.get(change.status, "#808080")))
+        status_color = QColor(STATUS_COLORS.get(change.status, "#808080"))
+        self.setForeground(COL_PATH, status_color)
+        self.setForeground(COL_STATUS, status_color)
         self.setText(COL_ADD, "bin" if change.added is None else f"+{change.added}")
         self.setText(COL_DEL, "bin" if change.removed is None else f"−{change.removed}")
         grey = QColor("#9ca3af")
@@ -66,6 +66,8 @@ class CommitDialog(QDialog):
         self._repo_key = hashlib.sha1(str(repo.root).encode()).hexdigest()[:16]
         self._first_load = True
         self._updating = False
+        self._loading = False
+        self.jobs = Jobs(self)
 
         scope = repo.root.name + ("" if not self.pathspecs else " / " + ", ".join(self.pathspecs))
         self.setWindowTitle(f"Commit - {scope}")
@@ -198,23 +200,31 @@ class CommitDialog(QDialog):
 
     # ---- data --------------------------------------------------------------
     def refresh(self) -> None:
-        previously = {it.change.path: it.checked for it in self._items()}
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            self.branch_label.setText(f"<b>{self.repo.current_branch()}</b>")
-            if self.repo.merge_in_progress():
-                self.merge_label.setText("A merge is in progress: all staged changes plus the "
-                                         "selected files will be committed.")
-                self.merge_label.show()
-            else:
-                self.merge_label.hide()
-            changes = self.repo.changes(self.pathspecs, untracked=self.untracked_cb.isChecked())
-        except GitError as e:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, "Git error", str(e))
-            return
-        QApplication.restoreOverrideCursor()
+        """Scan the working tree in the background; the dialog stays usable meanwhile."""
+        self._loading = True
+        self.commit_btn.setEnabled(False)
+        self.summary.setText("Scanning for changes…")
+        untracked = self.untracked_cb.isChecked()
 
+        def scan():
+            return (self.repo.current_branch(), self.repo.merge_in_progress(),
+                    self.repo.changes(self.pathspecs, untracked=untracked))
+        self.jobs.start("status", scan, self._scanned)
+
+    def _scanned(self, result) -> None:
+        self._loading = False
+        self.commit_btn.setEnabled(True)
+        if isinstance(result, Exception):
+            self.summary.setText("")
+            QMessageBox.critical(self, "Git error", str(result))
+            return
+        branch, merging, changes = result
+        self.branch_label.setText(f"<b>{branch}</b>")
+        self.merge_label.setText("A merge is in progress: all staged changes plus the "
+                                 "selected files will be committed.")
+        self.merge_label.setVisible(merging)
+
+        previously = {it.change.path: it.checked for it in self._items()}
         self._updating = True
         self.tree.setSortingEnabled(False)
         self.tree.clear()
@@ -348,6 +358,8 @@ class CommitDialog(QDialog):
 
     # ---- commit ------------------------------------------------------------
     def do_commit(self) -> None:
+        if self._loading:
+            return
         msg = self.message.toPlainText().strip()
         changes = self._checked()
         amend = self.amend_cb.isChecked()
@@ -412,6 +424,7 @@ class CommitDialog(QDialog):
             self.message.setPlainText(draft)
 
     def done(self, result: int) -> None:
+        self.jobs.shutdown()   # don't leave a slow `git status` running after closing
         self.settings.setValue("commit/geometry", self.saveGeometry())
         self.settings.setValue("commit/splitter", self.splitter.saveState())
         self.settings.setValue("commit/showUntracked", self.untracked_cb.isChecked())
