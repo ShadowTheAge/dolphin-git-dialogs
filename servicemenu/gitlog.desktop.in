@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Service
+MimeType=all/all;
+Actions=commit
+X-KDE-Priority=TopLevel
+X-KDE-Submenu=Git
+X-KDE-Submenu[ru]=Git
+
+[Desktop Action commit]
+Name=Commit…
+Name[ru]=Коммит…
+Icon=vcs-commit
+Exec=@LAUNCHER@ commit %F
