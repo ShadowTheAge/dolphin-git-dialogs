@@ -28,6 +28,12 @@ TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
   Click a parent SHA to jump to it. Right-click a commit to copy its SHA/message.
 - **Search** (Ctrl+F) filters as you type: all fields (message, author, SHA prefix, refs),
   or one of Message / Author / SHA / Refs / Files.
+- **Checkout**: right-click a commit → *Checkout…*, or click a branch/tag badge to preselect that
+  ref. Options: a local branch on the commit, a remote branch as a new tracking branch (name
+  editable), a tag or the commit itself (detached HEAD), or a new branch at the commit. For local
+  changes you can keep them (git refuses on conflict), stash them first, or discard them.
+- **Reset**: right-click → *Reset current branch to here…* with Soft / Mixed / Hard. Shows how many
+  commits leave the branch, and warns when the commit isn't in the branch's history.
 - **Show** picks how many recent commits are loaded (default last 5,000). Search covers only what
   is loaded; when the limit is hit the status bar offers **load all history**.
 

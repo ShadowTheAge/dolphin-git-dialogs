@@ -286,6 +286,78 @@ class Repo:
         proc = run(["switch", "-c", name], self.root)
         return (proc.stdout + proc.stderr).decode(errors="replace")
 
+    # ---- checkout / reset --------------------------------------------------
+    def local_change_count(self) -> int:
+        """Modified/staged tracked files (untracked files don't block a checkout)."""
+        items = self.git("status", "--porcelain=v1", "-z", "--untracked-files=no").split("\0")
+        n = i = 0
+        while i < len(items):
+            entry = items[i]
+            i += 1
+            if len(entry) > 3:
+                n += 1
+                if "R" in entry[:2] or "C" in entry[:2]:
+                    i += 1  # the original path of a rename/copy follows
+        return n
+
+    def branch_sha(self, name: str) -> str | None:
+        proc = run(["rev-parse", "--verify", "-q", f"refs/heads/{name}"], self.root, check=False)
+        return proc.stdout.decode().strip() or None
+
+    def count_commits(self, rev_range: str) -> int:
+        return int(self.git("rev-list", "--count", rev_range).strip() or 0)
+
+    def is_ancestor(self, a: str, b: str) -> bool:
+        return run(["merge-base", "--is-ancestor", a, b], self.root, check=False).returncode == 0
+
+    def checkout(self, target: "CheckoutTarget", local_changes: str = "keep") -> str:
+        """local_changes: "keep" (carry them over; git refuses on conflict), "stash", "discard"."""
+        if target.kind in ("remote", "new"):
+            name = target.new_branch or ""
+            if not self.valid_branch_name(name):
+                raise GitError(f"'{name}' is not a valid branch name.")
+            if self.branch_exists(name):
+                raise GitError(f"Branch '{name}' already exists.")
+        log = []
+        if local_changes == "stash" and self.local_change_count():
+            p = run(["stash", "push", "-m", f"gitlog: before checkout of {target.label}"], self.root)
+            log.append(p.stdout.decode(errors="replace"))
+        args = ["switch"]
+        if local_changes == "discard":
+            args.append("--discard-changes")
+        if target.kind == "branch":
+            args.append(target.ref)
+        elif target.kind == "remote":
+            args += ["-c", target.new_branch, "--track", f"refs/remotes/{target.ref}"]
+        elif target.kind == "new":
+            args += ["-c", target.new_branch, target.ref]
+        elif target.kind == "tag":
+            args += ["--detach", f"refs/tags/{target.ref}"]
+        else:  # detached
+            args += ["--detach", target.ref]
+        p = run(args, self.root)
+        log.append((p.stdout + p.stderr).decode(errors="replace"))
+        return "\n".join(s.strip() for s in log if s.strip())
+
+    def reset(self, sha: str, mode: str) -> str:
+        if mode not in ("soft", "mixed", "hard"):
+            raise GitError(f"unknown reset mode {mode}")
+        p = run(["reset", f"--{mode}", sha], self.root)
+        return (p.stdout + p.stderr).decode(errors="replace").strip()
+
+
+@dataclass
+class CheckoutTarget:
+    kind: str                       # branch | remote | tag | detached | new
+    ref: str                        # branch name, "origin/x", tag name, or commit sha
+    new_branch: str | None = None   # for remote (local tracking branch) and new
+
+    @property
+    def label(self) -> str:
+        return {"branch": f"branch {self.ref}", "remote": f"{self.ref} as {self.new_branch}",
+                "tag": f"tag {self.ref}", "new": f"new branch {self.new_branch}"}.get(
+            self.kind, f"commit {self.ref[:8]}")
+
 
 def count_lines(path: Path) -> int | None:
     """Line count of a file, or None if it looks binary / is unreadable."""

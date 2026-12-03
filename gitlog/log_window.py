@@ -5,10 +5,10 @@ from __future__ import annotations
 import html
 
 from PyQt6.QtCore import (
-    QAbstractTableModel, QDateTime, QModelIndex, QPointF, QRectF, QSettings, Qt, QThread, QTimer,
+    QAbstractTableModel, QDateTime, QEvent, QModelIndex, QPointF, QRectF, QSettings, Qt, QThread, QTimer,
     pyqtSignal,
 )
-from PyQt6.QtGui import QBrush, QColor, QFont, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
+from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QHeaderView, QLabel, QLineEdit,
     QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle, QStyledItemDelegate,
@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .checkout_dialog import CheckoutDialog, ResetDialog
 from .diff_view import DiffView
 from .git import GitError, Repo
 from .history import Commit, LogQuery, commit_diff, commit_files, diff_stats, stream_files, stream_log
@@ -226,25 +227,36 @@ class GraphDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+def badge_layout(rect, font: QFont, refs) -> list[tuple[QRectF, object, QFont]]:
+    """Where each ref badge goes inside a subject cell (shared by painting and clicking)."""
+    r = rect.adjusted(4, 0, -4, 0)
+    x = r.left()
+    out = []
+    for ref in refs:
+        f = QFont(font)
+        f.setBold(ref.current)
+        w = QFontMetrics(f).horizontalAdvance(ref.name) + 10
+        if x + w > r.right() - 40:
+            break
+        out.append((QRectF(x, r.top() + 2, w, r.height() - 4), ref, f))
+        x += w + 4
+    return out
+
+
 class SubjectDelegate(QStyledItemDelegate):
+    refClicked = pyqtSignal(int, object)   # row, Ref
+
     def paint(self, painter: QPainter, option, index) -> None:
         _paint_background(painter, option, index)
         c = index.model().commit(index.row())
-        r = option.rect.adjusted(4, 0, -4, 0)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         text_color = option.palette.highlightedText().color() if selected else option.palette.text().color()
-        fm = option.fontMetrics
+        r = option.rect.adjusted(4, 0, -4, 0)
         x = r.left()
-        for ref in c.refs:
-            font = QFont(option.font)
-            font.setBold(ref.current)
+        for box, ref, font in badge_layout(option.rect, option.font, c.refs):
             painter.setFont(font)
-            w = painter.fontMetrics().horizontalAdvance(ref.name) + 10
-            if x + w > r.right() - 40:
-                break
-            box = QRectF(x, r.top() + 2, w, r.height() - 4)
             col = QColor(REF_COLORS[ref.kind])
             fill = QColor(col)
             fill.setAlpha(55)
@@ -253,13 +265,33 @@ class SubjectDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(box, 3, 3)
             painter.setPen(text_color)
             painter.drawText(box, Qt.AlignmentFlag.AlignCenter, ref.name)
-            x += w + 4
+            x = int(box.right()) + 4
         painter.setFont(option.font)
         painter.setPen(text_color)
         rest = r.adjusted(x - r.left(), 0, 0, 0)
         painter.drawText(rest, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                         fm.elidedText(c.subject, Qt.TextElideMode.ElideRight, rest.width()))
+                         option.fontMetrics.elidedText(c.subject, Qt.TextElideMode.ElideRight, rest.width()))
         painter.restore()
+
+    def ref_at(self, option, index, pos) -> object | None:
+        c = index.model().commit(index.row())
+        for box, ref, _f in badge_layout(option.rect, option.font, c.refs):
+            if box.contains(QPointF(pos)) and ref.kind != "HEAD":
+                return ref
+        return None
+
+    def editorEvent(self, event, model, option, index) -> bool:
+        t = event.type()
+        if t == QEvent.Type.MouseMove:
+            view = self.parent()
+            on_ref = self.ref_at(option, index, event.position()) is not None
+            view.viewport().setCursor(Qt.CursorShape.PointingHandCursor if on_ref else Qt.CursorShape.ArrowCursor)
+        elif t == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            ref = self.ref_at(option, index, event.position())
+            if ref is not None:
+                self.refClicked.emit(index.row(), ref)
+                return True
+        return super().editorEvent(event, model, option, index)
 
 
 # ----------------------------------------------------------------- window --
@@ -342,7 +374,11 @@ class LogWindow(QMainWindow):
         vh.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         vh.setDefaultSectionSize(self.fontMetrics().height() + 6)
         self.table.setItemDelegateForColumn(COL_GRAPH, GraphDelegate(self.table))
-        self.table.setItemDelegateForColumn(COL_SUBJECT, SubjectDelegate(self.table))
+        self.subject_delegate = SubjectDelegate(self.table)
+        self.subject_delegate.refClicked.connect(
+            lambda row, ref: self.open_checkout(self.model.commit(row), ref))
+        self.table.setItemDelegateForColumn(COL_SUBJECT, self.subject_delegate)
+        self.table.setMouseTracking(True)   # hand cursor over clickable ref badges
         hh = self.table.horizontalHeader()
         hh.setHighlightSections(False)
         hh.setSectionResizeMode(COL_SUBJECT, QHeaderView.ResizeMode.Stretch)
@@ -666,11 +702,36 @@ class LogWindow(QMainWindow):
             return
         cb = QGuiApplication.clipboard()
         menu = QMenu(self)
+        menu.addAction("Checkout…", lambda: self.open_checkout(c))
+        for ref in c.refs:
+            if ref.kind in ("head", "remote", "tag") and not ref.current:
+                menu.addAction(f"Checkout {ref.name}…", lambda r=ref: self.open_checkout(c, r))
+        menu.addAction("Reset current branch to here…", lambda: self.open_reset(c))
+        menu.addSeparator()
         menu.addAction("Copy SHA", lambda: cb.setText(c.sha))
         menu.addAction("Copy short SHA", lambda: cb.setText(c.sha[:8]))
         menu.addAction("Copy subject", lambda: cb.setText(c.subject))
         menu.addAction("Copy message", lambda: cb.setText((c.subject + "\n\n" + c.body).strip()))
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def open_checkout(self, commit: Commit, ref=None) -> None:
+        dlg = CheckoutDialog(self.repo, commit, ref, self)
+        if dlg.exec():
+            self._after_action(f"Checked out {dlg.target().label}.", dlg.output)
+
+    def open_reset(self, commit: Commit) -> None:
+        try:
+            branch = self.repo.current_branch()
+        except GitError as e:
+            QMessageBox.critical(self, "Reset", str(e))
+            return
+        dlg = ResetDialog(self.repo, commit, branch, self)
+        if dlg.exec():
+            self._after_action(f"Reset {branch} to {commit.sha[:8]}.", dlg.output)
+
+    def _after_action(self, summary: str, output: str) -> None:
+        self.statusBar().showMessage(summary + ("  " + output.splitlines()[-1] if output else ""), 10000)
+        self.reload()   # refs and HEAD moved
 
     def _copy_sha(self) -> None:
         c = self._selected_commit()
