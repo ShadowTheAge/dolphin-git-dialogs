@@ -131,6 +131,12 @@ class CommitDialog(QDialog):
         self.all_cb = QCheckBox("All")
         self.all_cb.setTristate(True)
         self.all_cb.clicked.connect(self._on_all_clicked)
+        self.whole_cb = QCheckBox("Whole project")
+        self.whole_cb.setToolTip("Unchecked: only changes in the selected file(s)/folder(s)")
+        self.whole_cb.setChecked(True)
+        if not self.pathspecs:
+            self.whole_cb.setEnabled(False)
+        self.whole_cb.toggled.connect(lambda _: self.refresh())
         self.untracked_cb = QCheckBox("Show unversioned files")
         self.untracked_cb.toggled.connect(lambda _: self.refresh())
         refresh_btn = QPushButton("Refresh")
@@ -141,6 +147,7 @@ class CommitDialog(QDialog):
         files_tools.addSpacing(12)
         files_tools.addWidget(self.all_cb)
         files_tools.addStretch(1)
+        files_tools.addWidget(self.whole_cb)
         files_tools.addWidget(self.untracked_cb)
         files_tools.addWidget(refresh_btn)
 
@@ -206,10 +213,11 @@ class CommitDialog(QDialog):
         self.commit_btn.setEnabled(False)
         self.summary.setText("Scanning for changes…")
         untracked = self.untracked_cb.isChecked()
+        specs = [] if self.whole_cb.isChecked() else self.pathspecs
 
         def scan():
             return (self.repo.current_branch(), self.repo.merge_in_progress(),
-                    self.repo.changes(self.pathspecs, untracked=untracked))
+                    self.repo.changes(specs, untracked=untracked))
         self.jobs.start("status", scan, self._scanned)
 
     def _scanned(self, result) -> None:
@@ -263,13 +271,18 @@ class CommitDialog(QDialog):
         sel = [it.change for it in items if it.checked]
         add = sum(c.added or 0 for c in sel)
         rem = sum(c.removed or 0 for c in sel)
+        total_add = sum(it.change.added or 0 for it in items)
+        total_rem = sum(it.change.removed or 0 for it in items)
         if not items:
-            self.summary.setText("No changes." if not self.pathspecs else "No changes in the selected path(s).")
+            self.summary.setText("No changes." if self.whole_cb.isChecked() or not self.pathspecs else "No changes in the selected path(s).")
         else:
             self.summary.setText(
                 f"{len(sel)} of {len(items)} files selected,  "
                 f"<span style='color:#16a34a'>+{add}</span>  "
-                f"<span style='color:#dc2626'>−{rem}</span>")
+                f"<span style='color:#dc2626'>−{rem}</span>"
+                f"&nbsp;&nbsp;·&nbsp;&nbsp;total in list:  "
+                f"<span style='color:#16a34a'>+{total_add}</span>  "
+                f"<span style='color:#dc2626'>−{total_rem}</span>")
         self.all_cb.setCheckState(
             Qt.CheckState.Unchecked if not sel else
             Qt.CheckState.Checked if len(sel) == len(items) else Qt.CheckState.PartiallyChecked)
