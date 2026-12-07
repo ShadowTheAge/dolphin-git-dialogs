@@ -319,7 +319,7 @@ class Repo:
             name = target.new_branch or ""
             if not self.valid_branch_name(name):
                 raise GitError(f"'{name}' is not a valid branch name.")
-            if self.branch_exists(name):
+            if self.branch_exists(name) and not target.force:
                 raise GitError(f"Branch '{name}' already exists.")
         log = []
         if local_changes == "stash" and self.local_change_count():
@@ -331,9 +331,9 @@ class Repo:
         if target.kind == "branch":
             args.append(target.ref)
         elif target.kind == "remote":
-            args += ["-c", target.new_branch, "--track", f"refs/remotes/{target.ref}"]
+            args += ["-C" if target.force else "-c", target.new_branch, "--track", f"refs/remotes/{target.ref}"]
         elif target.kind == "new":
-            args += ["-c", target.new_branch, target.ref]
+            args += ["-C" if target.force else "-c", target.new_branch, target.ref]
         elif target.kind == "tag":
             args += ["--detach", f"refs/tags/{target.ref}"]
         else:  # detached
@@ -390,6 +390,7 @@ class CheckoutTarget:
     kind: str                       # branch | remote | tag | detached | new
     ref: str                        # branch name, "origin/x", tag name, or commit sha
     new_branch: str | None = None   # for remote (local tracking branch) and new
+    force: bool = False             # recreate new_branch if it already exists (switch -C)
 
     @property
     def label(self) -> str:

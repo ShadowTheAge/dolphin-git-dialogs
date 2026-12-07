@@ -33,6 +33,12 @@ class CheckoutTest(RepoFixture):
         with self.assertRaises(GitError):
             self.repo.checkout(CheckoutTarget("new", self.c1, "feature/x"))
 
+    def test_new_branch_force_recreates_existing(self):
+        self.repo.checkout(CheckoutTarget("new", self.c1, "old", True))
+        self.assertEqual((self.repo.current_branch(), self.head()), ("old", self.c1))
+        self.repo.checkout(CheckoutTarget("new", self.c2, "old", True))  # while it is the current branch
+        self.assertEqual(self.head(), self.c2)
+
     def test_remote_tracking_branch(self):
         remote = self.dir / "remote.git"
         sh(self.dir, "init", "-q", "--bare", str(remote))

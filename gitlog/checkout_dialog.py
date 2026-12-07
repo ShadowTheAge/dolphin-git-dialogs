@@ -6,8 +6,8 @@ import html
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QButtonGroup, QDialog, QDialogButtonBox, QGridLayout, QGroupBox, QLabel, QLineEdit,
-    QMessageBox, QRadioButton, QVBoxLayout,
+    QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QGridLayout, QGroupBox, QLabel, QLineEdit,
+    QMessageBox, QRadioButton, QVBoxLayout, QWidget,
 )
 
 from .git import CheckoutTarget, GitError, Repo
@@ -82,15 +82,17 @@ class CheckoutDialog(_GitDialog):
                 local = ref.name.split("/", 1)[1] if "/" in ref.name else ref.name
                 rb = QRadioButton(f"Remote  {ref.name}  as new local branch:")
                 edit = QLineEdit(local)
-                note = QLabel()
-                note.setStyleSheet(WARN)
-                edit.textChanged.connect(lambda _t, e=edit, n=note, rb=rb: (rb.setChecked(True), self._check_name(e, n, rb)))
-                self._add(rb, lambda r=ref, e=edit: CheckoutTarget("remote", r.name, e.text().strip()))
+                holder, note, force = self._name_feedback()
+                edit.textChanged.connect(lambda _t, e=edit, n=note, f=force, rb=rb:
+                                         (rb.setChecked(True), self._check_name(e, n, f)))
+                rb.setProperty("force_box", force)
+                self._add(rb, lambda r=ref, e=edit, f=force:
+                          CheckoutTarget("remote", r.name, e.text().strip(), f.isChecked()))
                 grid.addWidget(rb, row, 0)
                 grid.addWidget(edit, row, 1)
                 row += 1
-                grid.addWidget(note, row, 1)
-                self._check_name(edit, note, rb)
+                grid.addWidget(holder, row, 1)
+                self._check_name(edit, note, force)
             elif ref.kind == "tag":
                 rb = QRadioButton(f"Tag  {ref.name}   (detached HEAD)")
                 self._add(rb, lambda r=ref: CheckoutTarget("tag", r.name))
@@ -112,14 +114,15 @@ class CheckoutDialog(_GitDialog):
         new_rb = QRadioButton("New branch at this commit:")
         self.new_edit = QLineEdit()
         self.new_edit.setPlaceholderText("feature/my-branch")
-        new_note = QLabel()
-        new_note.setStyleSheet(WARN)
+        new_holder, new_note, self.new_force = self._name_feedback()
         self.new_edit.textChanged.connect(lambda _t: (new_rb.setChecked(True),
-                                                      self._check_name(self.new_edit, new_note, new_rb)))
-        self._add(new_rb, lambda: CheckoutTarget("new", commit.sha, self.new_edit.text().strip()))
+                                                      self._check_name(self.new_edit, new_note, self.new_force)))
+        new_rb.setProperty("force_box", self.new_force)
+        self._add(new_rb, lambda: CheckoutTarget("new", commit.sha, self.new_edit.text().strip(),
+                                                 self.new_force.isChecked()))
         grid.addWidget(new_rb, row, 0)
         grid.addWidget(self.new_edit, row, 1)
-        grid.addWidget(new_note, row + 1, 1)
+        grid.addWidget(new_holder, row + 1, 1)
         default.setChecked(True)
 
         changes_box = QGroupBox("Local changes")
@@ -146,15 +149,38 @@ class CheckoutDialog(_GitDialog):
         self.group.addButton(rb)
         self.options.append((rb, build))
 
-    def _check_name(self, edit: QLineEdit, note: QLabel, rb: QRadioButton) -> None:
+    def _name_feedback(self) -> tuple[QWidget, QLabel, QCheckBox]:
+        """Warning label + 'recreate' checkbox shown under a new-branch name field."""
+        holder = QWidget()
+        lay = QVBoxLayout(holder)
+        lay.setContentsMargins(0, 0, 0, 0)
+        note = QLabel()
+        note.setStyleSheet(WARN)
+        force = QCheckBox()
+        force.setStyleSheet(WARN)
+        lay.addWidget(note)
+        lay.addWidget(force)
+        note.hide()
+        force.hide()
+        return holder, note, force
+
+    def _check_name(self, edit: QLineEdit, note: QLabel, force: QCheckBox) -> None:
         name = edit.text().strip()
         msg = ""
+        exists = False
         if name and not self.repo.valid_branch_name(name):
             msg = "Not a valid branch name"
         elif name and self.repo.branch_exists(name):
-            msg = f"Branch '{name}' already exists"
+            exists = True
         note.setText(msg)
         note.setVisible(bool(msg))
+        # Moving the branch forward to a descendant of its tip loses nothing.
+        safe = exists and self.repo.is_ancestor(f"refs/heads/{name}", self.commit.sha)
+        force.setProperty("safe", safe)
+        if exists:
+            force.setText(f"Branch '{name}' already exists: recreate it at this commit (force)")
+        force.setChecked(safe)
+        force.setVisible(exists)
 
     def _changes_counted(self, n) -> None:
         if isinstance(n, Exception):
@@ -168,6 +194,13 @@ class CheckoutDialog(_GitDialog):
         for w in (self.keep_rb, self.stash_rb, self.discard_rb):
             w.setEnabled(True)
 
+    def _force_is_safe(self) -> bool:
+        for rb, _ in self.options:
+            if rb.isChecked():
+                f = rb.property("force_box")
+                return bool(f is not None and f.property("safe"))
+        return False
+
     def target(self) -> CheckoutTarget:
         for rb, build in self.options:
             if rb.isChecked():
@@ -176,6 +209,11 @@ class CheckoutDialog(_GitDialog):
 
     def _go(self) -> None:
         t = self.target()
+        if t.force and not self._force_is_safe() and QMessageBox.warning(
+                self, "Checkout", f"Branch '{t.new_branch}' will be reset to this commit. Commits only "
+                "reachable from it may be lost. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
         mode = "discard" if self.discard_rb.isChecked() else "stash" if self.stash_rb.isChecked() else "keep"
         if mode == "discard" and QMessageBox.warning(
                 self, "Checkout", "Your uncommitted changes will be lost. Continue?",
