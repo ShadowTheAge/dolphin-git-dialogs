@@ -70,6 +70,45 @@ class RepoTest(RepoFixture):
         (self.dir / "b.bin").write_bytes(b"\0\1\3")
         self.assertIsNone(self.by_path()["b.bin"].added)
 
+    def test_discard(self):
+        self.write("mod.txt", "1\n")
+        self.write("del.txt", "d\n")
+        self.write("old [1].txt", "a\nb\nc\n")
+        self.write("keep.txt", "k\n")
+        self.commit_all()
+        self.write("mod.txt", "staged\n")
+        sh(self.dir, "add", "mod.txt")
+        self.write("mod.txt", "unstaged\n")
+        (self.dir / "del.txt").unlink()
+        sh(self.dir, "mv", "old [1].txt", "new.txt")
+        self.write("added.txt", "n\n")
+        sh(self.dir, "add", "added.txt")
+        self.write("keep.txt", "changed\n")
+        ch = self.by_path()
+        self.repo.discard([ch[p] for p in ("mod.txt", "del.txt", "new.txt", "added.txt")])
+        self.assertEqual({p: c.status for p, c in self.by_path().items()},
+                         {"added.txt": "Unversioned", "keep.txt": "Modified"})
+        self.assertEqual((self.dir / "mod.txt").read_text(), "1\n")
+        self.assertTrue((self.dir / "old [1].txt").exists())
+        self.assertFalse((self.dir / "new.txt").exists())
+
+    def test_discard_added_in_unborn_repo(self):
+        self.write("a.txt", "1\n")
+        sh(self.dir, "add", "a.txt")
+        self.repo.discard([self.by_path()["a.txt"]])
+        self.assertEqual(self.by_path()["a.txt"].status, "Unversioned")
+
+    def test_delete_untracked(self):
+        self.write("sub/a [1].txt", "1\n")
+        self.write("b.txt", "1\n")
+        ch = self.by_path()
+        self.repo.delete_untracked([ch["sub/a [1].txt"]])
+        self.assertEqual(set(self.by_path()), {"b.txt"})
+        sh(self.dir, "add", "b.txt")  # tracked since the list was made: must survive
+        with self.assertRaises(GitError):
+            self.repo.delete_untracked([ch["b.txt"]])
+        self.assertTrue((self.dir / "b.txt").exists())
+
     def test_pathspec_scope_and_hide_untracked(self):
         self.write("a/x.txt", "1\n")
         self.write("b/y.txt", "1\n")

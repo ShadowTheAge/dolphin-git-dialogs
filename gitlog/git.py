@@ -289,6 +289,44 @@ class Repo:
         proc = run(["switch", "-c", name], self.root)
         return (proc.stdout + proc.stderr).decode(errors="replace")
 
+    # ---- discard / delete --------------------------------------------------
+    def discard(self, changes: list[FileChange]) -> None:
+        """Put tracked files back to their HEAD version, in the index and the working tree.
+
+        A newly added file isn't in HEAD: it is only unstaged, and stays on disk as unversioned.
+        """
+        if any(c.untracked or c.conflicted for c in changes):
+            raise GitError("Unversioned and conflicted files can't be discarded.")
+        added: list[str] = []
+        restore: list[str] = []
+        for ch in changes:
+            if "A" in ch.xy or "C" in ch.xy:
+                added.append(ch.path)
+            else:  # for a rename this brings the old name back and removes the new one
+                restore.extend(ch.commit_paths())
+        for args, paths in ((["rm", "--cached", "-f", "-q"], added),
+                            (["restore", "--source=HEAD", "--staged", "--worktree"], restore)):
+            if paths:
+                run(args + ["--pathspec-from-file=-", "--pathspec-file-nul"], self.root,
+                    input=("\0".join(paths) + "\0").encode())
+
+    def delete_untracked(self, changes: list[FileChange]) -> None:
+        """Permanently delete unversioned files."""
+        if not changes:
+            return
+        paths = [c.path for c in changes]
+        # the list may be stale: never delete something git tracks by now
+        if self.git("ls-files", "-z", "--", *paths):
+            raise GitError("Some of these files are no longer unversioned. Refresh and try again.")
+        failed = []
+        for path in paths:
+            try:
+                (self.root / path).unlink(missing_ok=True)
+            except OSError as e:
+                failed.append(f"{path}: {e.strerror}")
+        if failed:
+            raise GitError("Could not delete:\n" + "\n".join(failed))
+
     # ---- checkout / reset --------------------------------------------------
     def local_change_count(self) -> int:
         """Modified/staged tracked files (untracked files don't block a checkout)."""

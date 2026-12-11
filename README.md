@@ -24,6 +24,9 @@ TortoiseGit-style git dialogs for Linux, opened from Dolphin's right-click menu.
   - **Recent messages**; an unfinished message is kept as a draft if you cancel.
 - Double-click a file to open its diff in your external diff tool (see [Diff tool](#diff-tool));
   right-click for the built-in diff and more actions.
+- Right-click → **Discard changes…** puts the selected files back to the last commit (newly added
+  files are kept and become unversioned). **Delete unversioned file…** permanently deletes them.
+  Both ask first.
 - Only the checked files are committed. Anything you already staged for other files stays staged.
   (During a merge, git requires the whole index to be committed.)
 

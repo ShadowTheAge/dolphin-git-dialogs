@@ -360,12 +360,66 @@ class CommitDialog(QDialog):
             menu.addAction("Copy path", lambda: QGuiApplication.clipboard().setText(
                 "\n".join(str(self.repo.root / it.change.path) for it in selected or [item])))
             menu.addSeparator()
+            targets = selected or [item]
+            tracked = [it for it in targets if not it.change.untracked and not it.change.conflicted]
+            # a path ending in "/" is a nested repository: not something to delete from here
+            unversioned = [it for it in targets
+                           if it.change.untracked and not it.change.path.endswith("/")]
+            if tracked:
+                menu.addAction(
+                    "Discard changes…" if len(tracked) == 1 else f"Discard changes in {len(tracked)} files…",
+                    lambda: self._discard(tracked))
+            if unversioned:
+                menu.addAction(
+                    "Delete unversioned file…" if len(unversioned) == 1 else
+                    f"Delete {len(unversioned)} unversioned files…",
+                    lambda: self._delete_unversioned(unversioned))
+            if tracked or unversioned:
+                menu.addSeparator()
         if selected:
             menu.addAction("Check selected", lambda: self._set_checked(selected, True))
             menu.addAction("Uncheck selected", lambda: self._set_checked(selected, False))
         menu.addAction("Check all", lambda: self._set_checked(self._items(), True))
         menu.addAction("Uncheck all", lambda: self._set_checked(self._items(), False))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    # ---- discard / delete --------------------------------------------------
+    def _discard(self, items: list[ChangeItem]) -> None:
+        changes = [it.change for it in items]
+        text = "Discard all changes in these files? This can't be undone."
+        if any(c.status in ("Added", "Copied") for c in changes):
+            text += "\nNewly added files are kept on disk and become unversioned."
+        if not self._confirm("Discard changes", text, changes, "Discard"):
+            return
+        # a file that becomes unversioned must not stay checked for commit
+        self._set_checked([it for it in items if it.change.status in ("Added", "Copied")], False)
+        try:
+            self.repo.discard(changes)
+        except GitError as e:
+            QMessageBox.critical(self, "Discard failed", str(e))
+        self.refresh()
+
+    def _delete_unversioned(self, items: list[ChangeItem]) -> None:
+        changes = [it.change for it in items]
+        if not self._confirm("Delete unversioned files",
+                             "Permanently delete these files? This can't be undone.", changes, "Delete"):
+            return
+        try:
+            self.repo.delete_untracked(changes)
+        except GitError as e:
+            QMessageBox.critical(self, "Delete failed", str(e))
+        self.refresh()
+
+    def _confirm(self, title: str, text: str, changes: list[FileChange], verb: str) -> bool:
+        names = [c.path for c in changes[:15]]
+        if len(changes) > len(names):
+            names.append(f"… and {len(changes) - len(names)} more")
+        box = QMessageBox(QMessageBox.Icon.Warning, title, text + "\n\n" + "\n".join(names), parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        yes = box.addButton(verb, QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        return box.clickedButton() is yes
 
     def _open_diff(self, item: ChangeItem) -> None:
         """Double-click: the external diff tool if there is one, else the built-in viewer."""
